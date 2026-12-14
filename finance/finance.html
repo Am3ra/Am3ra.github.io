@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Finance</title>
+	<link rel="manifest" href="./manifest.json">
+	<meta name="theme-color" content="#1d232a">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+	<meta name="apple-mobile-web-app-title" content="Finance">
+	<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+	<link rel="apple-touch-icon" href="./icon-192.png">
+	<script type="module"
+		src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.2/bundles/datastar.js"></script>
+	<link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
+	<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.14.2/sql-wasm.js"></script>
+</head>
+
+<body data-signals='{"view":"welcome","mode":"none","banner":"nopersist","fileLabel":"Nothing saved","welcomeError":"","name":"","expenses":0,"inflation":0,"currency":"CHF","tempUnit":"C","lat":"","lon":"","weather":"","now":0,"count":0,"coveragePct":0,"coverageDays":0,"incomeTotal":0,"speed":0,"monthsToFI":-1,"netWorth":0,"runwayMonths":-1,"cashTotal":0,"invName":"","invAmount":"","invStart":"","invEnd":"","invAccess":"withdrawable","invModel":"compound","invRate":"","formError":"","editingId":"","cName":"","cAmount":"","cEditingId":"","cError":"","sName":"","sCurrency":"CHF","sTempUnit":"C","sLocMode":"off","sLat":"","sLon":"","sError":"","oName":"","oExpenses":"","oCurrency":"CHF","oLocMode":"off","oLat":"","oLon":"","oError":""}'
+	data-computed='({
+		ringValue: () => Math.round($coveragePct),
+		clockText: () => new Date($now).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }),
+		dateText: () => new Date($now).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", year: "numeric" }),
+		greeting: () => "Good " + (new Date($now).getHours() < 12 ? "morning" : new Date($now).getHours() < 18 ? "afternoon" : "evening") + ($name ? ", " + $name : ""),
+		oneLiner: () => $expenses <= 0 ? "Set your yearly expenses to get started." : ($coveragePct >= 100 ? "You are independent — interest covers your expenses." : "You are " + Math.round($coveragePct) + "% of the way to independence."),
+		speedText: () => $expenses <= 0 ? "—" : ($speed < 0 ? "" : "+") + $speed.toFixed(1) + " d/m",
+		monthsText: () => $monthsToFI < 0 ? "—" : ($monthsToFI === 0 ? "Independent" : Math.max(1, Math.round($monthsToFI)) + " months to FI"),
+		weatherIcon: () => $weather === "" || $weather === null ? "—" : (window.WMO[$weather.code] ? window.WMO[$weather.code][0] : "🌡️"),
+		weatherDesc: () => $weather === "" || $weather === null ? "—" : (window.WMO[$weather.code] ? window.WMO[$weather.code][1] : "Unknown"),
+		weatherTemp: () => $weather === "" || $weather === null ? "—" : ($tempUnit === "F" ? Math.round($weather.tempC * 9 / 5 + 32) + "°F" : Math.round($weather.tempC) + "°C"),
+		hasWeather: () => !!($lat || $lat === 0) && !!($lon || $lon === 0)
+	})'>
+
+	<!-- ============ Welcome (first run) ============ -->
+	<section data-show="$view === 'welcome'" class="min-h-screen grid place-items-center p-4">
+		<div class="card bg-base-100 shadow-xl max-w-md w-full">
+			<div class="card-body items-center text-center gap-4">
+				<h1 class="text-3xl font-bold">Finance</h1>
+				<p class="opacity-70">Your independence, one file.</p>
+				<p class="text-error text-sm" data-text="$welcomeError"></p>
+				<div class="flex flex-col gap-2 w-full mt-2">
+					<button class="btn btn-primary" data-on:click="window.openExisting()">Open
+						existing database</button>
+					<button class="btn" data-on:click="window.createNew()">Create new
+						database</button>
+				</div>
+				<button class="link link-neutral text-sm opacity-60"
+					data-on:click="window.dismissWelcome()">— or dismiss to browse an empty
+					dashboard (nothing will be saved)</button>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============ Dashboard ============ -->
+	<div data-show="$view === 'dashboard'" class="min-h-screen">
+		<!-- header -->
+		<div class="navbar bg-base-100 border-b border-base-200">
+			<div class="flex-1 px-2">
+				<h1 class="text-xl font-bold">Finance</h1>
+			</div>
+			<div class="flex-none">
+				<div class="dropdown dropdown-end">
+					<div tabindex="0" role="button" class="btn btn-ghost">≡</div>
+					<ul tabindex="0"
+						class="dropdown-content menu bg-base-100 rounded-box z-10 w-56 p-2 shadow">
+						<li><button data-on:click="window.openSettings()">Settings</button></li>
+						<li><button data-on:click="window.exportDb()">Export .db</button></li>
+						<li><button data-on:click="window.importDb()">Open / import
+								database</button></li>
+						<li data-show="$mode === 'idb'"><button
+								data-on:click="window.reconnect()">Reconnect
+								file</button></li>
+						<li class="menu-title text-xs opacity-60" data-text="$fileLabel">—</li>
+					</ul>
+				</div>
+			</div>
+		</div>
+
+		<!-- banners -->
+		<div class="mx-auto max-w-7xl px-4 pt-4 flex flex-col gap-2">
+			<div data-show="$welcomeError !== ''" class="alert alert-error">
+				<span data-text="$welcomeError">—</span>
+			</div>
+			<div data-show="$banner === 'nopersist'" class="alert">
+				<span>Nothing is saved yet. Open or create a database file to keep your data.</span>
+				<div class="flex gap-2">
+					<button class="btn btn-sm" data-on:click="window.openExisting()">Open</button>
+					<button class="btn btn-sm btn-primary"
+						data-on:click="window.createNew()">Create</button>
+				</div>
+			</div>
+			<div data-show="$banner === 'idb'" class="alert alert-warning">
+				<span>Changes are kept in this browser only — not written to a file. Export a .db backup
+					to be safe.</span>
+				<button class="btn btn-sm" data-on:click="window.exportDb()">Export .db</button>
+			</div>
+			<div data-show="$banner === 'reconnect'" class="alert alert-info">
+				<span>Your database file is available. Reconnect to keep it in sync.</span>
+				<button class="btn btn-sm btn-primary"
+					data-on:click="window.reconnect()">Reconnect</button>
+			</div>
+		</div>
+
+		<!-- cards -->
+		<div class="grid grid-cols-12 gap-4 p-4 max-w-7xl mx-auto">
+			<!-- Progress -->
+			<div class="card col-span-12 md:col-span-3 bg-base-100 shadow">
+				<div class="card-body items-center text-center">
+					<div class="radial-progress text-primary"
+						data-style="{ '--value': $ringValue, '--size': '7rem', '--thickness': '0.45rem' }"
+						role="progressbar">
+						<span class="font-bold" data-text="$ringValue + '%'">0%</span>
+					</div>
+					<div class="text-sm opacity-70 -mt-1">coverage</div>
+					<div class="text-lg font-semibold mt-3" data-text="$monthsText">—</div>
+					<div class="badge badge-ghost mt-1" data-text="$speedText">—</div>
+					<div class="badge badge-neutral mt-1" data-show="$runwayMonths >= 0"
+						data-text="'≈ ' + $runwayMonths + ' mo'">—</div>
+				</div>
+			</div>
+
+			<!-- Net worth -->
+			<div class="card col-span-12 md:col-span-3 bg-base-100 shadow">
+				<div class="card-body">
+					<h2 class="card-title text-lg">Net worth</h2>
+					<div class="text-2xl font-bold tabular-nums"
+						data-text="window.fmtMoney($netWorth, $currency)">—</div>
+					<div class="text-sm opacity-70">investments + cash</div>
+				</div>
+			</div>
+
+			<!-- Greeting + weather -->
+			<div class="card col-span-12 md:col-span-6 bg-base-100 shadow">
+				<div class="card-body">
+					<h2 class="card-title" data-text="$greeting">Good afternoon</h2>
+					<p class="opacity-70" data-text="$dateText">—</p>
+					<p data-text="$oneLiner">—</p>
+					<div class="flex items-center justify-between mt-3" data-show="$hasWeather">
+						<div class="flex items-center gap-3">
+							<span class="text-4xl" data-text="$weatherIcon">—</span>
+							<div>
+								<div class="text-2xl font-bold"
+									data-text="$weatherTemp">—</div>
+								<div class="text-sm opacity-70"
+									data-text="$weatherDesc">—</div>
+							</div>
+						</div>
+						<div class="flex flex-col items-end gap-1">
+							<span class="text-lg font-semibold tabular-nums"
+								data-text="$clockText">—</span>
+							<div class="join join-sm">
+								<button class="btn join-item btn-xs"
+									data-class="{ 'btn-primary': $tempUnit === 'C' }"
+									data-on:click="window.setTempUnit('C')">°C</button>
+								<button class="btn join-item btn-xs"
+									data-class="{ 'btn-primary': $tempUnit === 'F' }"
+									data-on:click="window.setTempUnit('F')">°F</button>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- Investments -->
+			<div class="card col-span-12 lg:col-span-8 bg-base-100 shadow">
+				<div class="card-body">
+					<div class="flex items-center justify-between">
+						<h2 class="card-title" data-text="'Investments (' + $count + ')'">
+							Investments</h2>
+						<button class="btn btn-sm btn-primary"
+							data-on:click="window.openAdd()">+ Add</button>
+					</div>
+					<div class="overflow-x-auto">
+						<table class="table table-zebra">
+							<thead>
+								<tr>
+									<th>Name</th>
+									<th>Access</th>
+									<th>Model</th>
+									<th>Rate</th>
+									<th>Start</th>
+									<th>End</th>
+									<th class="text-right">Value</th>
+									<th class="text-right">Income/yr</th>
+									<th>Status</th>
+									<th></th>
+								</tr>
+							</thead>
+							<tbody id="inv-tbody"></tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- Expenses + Cash -->
+			<div class="col-span-12 lg:col-span-4 flex flex-col gap-4">
+				<div class="card bg-base-100 shadow">
+					<div class="card-body">
+						<h2 class="card-title">Expenses</h2>
+						<label class="label pb-1 text-sm opacity-70">Expected annual
+							expenses</label>
+						<input type="number" class="input w-full" data-bind="expenses"
+							data-on:change="window.saveExpenses()" min="0" step="any"
+							placeholder="42000" />
+						<div class="mt-3 text-sm opacity-70">
+							Interest covers <span class="font-semibold"
+								data-text="$coveragePct + '%'">—</span> of expenses
+							(<span data-text="$coverageDays + ' days/yr'">—</span>):
+							<span
+								data-text="window.fmtMoney($incomeTotal, $currency)">—</span>
+							of
+							<span data-text="window.fmtMoney($expenses, $currency)">—</span>
+						</div>
+						<div class="divider my-2"></div>
+						<label class="label pb-1 text-sm opacity-70">Expected annual inflation
+							(as fraction — 0.02 = 2%)</label>
+						<input type="number" class="input w-full" data-bind="inflation"
+							data-on:change="window.saveInflation()" min="0" step="any"
+							placeholder="0.02" />
+					</div>
+				</div>
+
+				<div class="card bg-base-100 shadow">
+					<div class="card-body">
+						<div class="flex items-center justify-between">
+							<h2 class="card-title">Cash</h2>
+							<button class="btn btn-sm btn-primary"
+								data-on:click="window.openCash()">+ Add</button>
+						</div>
+						<div class="overflow-x-auto">
+							<table class="table table-zebra">
+								<thead>
+									<tr>
+										<th>Name</th>
+										<th class="text-right">Amount</th>
+										<th></th>
+									</tr>
+								</thead>
+								<tbody id="cash-tbody"></tbody>
+							</table>
+						</div>
+						<div class="text-sm opacity-70 mt-1">Total: <span class="font-semibold"
+								data-text="window.fmtMoney($cashTotal, $currency)">—</span>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- ============ Add / Edit investment modal ============ -->
+	<dialog id="add-modal" class="modal">
+		<div class="modal-box">
+			<h3 class="font-bold text-lg" data-text="$editingId ? 'Edit investment' : 'Add investment'">Add
+				investment</h3>
+			<div class="mt-4 flex flex-col gap-3">
+				<label class="fieldset-label">Name</label>
+				<input class="input" data-bind="invName" placeholder="Sparko" />
+
+				<label class="fieldset-label">Amount (principal)</label>
+				<input type="number" class="input" data-bind="invAmount" min="0" step="any"
+					placeholder="5000" />
+
+				<div class="grid grid-cols-2 gap-3">
+					<div>
+						<label class="fieldset-label">Start date</label>
+						<input type="date" class="input" data-bind="invStart" />
+					</div>
+					<div>
+						<label class="fieldset-label">End date</label>
+						<input type="date" class="input" data-bind="invEnd"
+							data-show="$invAccess !== 'withdrawable'" />
+						<span class="text-xs opacity-60"
+							data-show="$invAccess === 'withdrawable'">Withdrawable — no end
+							date</span>
+					</div>
+				</div>
+
+				<fieldset class="fieldset">
+					<legend class="fieldset-legend">Access</legend>
+					<div class="flex gap-4">
+						<label class="flex items-center gap-2"><input type="radio"
+								name="inv-access" class="radio radio-sm"
+								value="withdrawable" data-bind="invAccess" />
+							Withdrawable</label>
+						<label class="flex items-center gap-2"><input type="radio"
+								name="inv-access" class="radio radio-sm" value="locked"
+								data-bind="invAccess" /> Term-locked</label>
+						<label class="flex items-center gap-2"><input type="radio"
+								name="inv-access" class="radio radio-sm"
+								value="principal-locked" data-bind="invAccess" />
+							Principal-locked</label>
+					</div>
+				</fieldset>
+
+				<fieldset class="fieldset" data-show="$invAccess !== 'principal-locked'">
+					<legend class="fieldset-legend">Interest model</legend>
+					<div class="flex gap-4">
+						<label class="flex items-center gap-2"><input type="radio"
+								name="inv-model" class="radio radio-sm" value="compound"
+								data-bind="invModel" /> Compound</label>
+						<label class="flex items-center gap-2"><input type="radio"
+								name="inv-model" class="radio radio-sm" value="fixed"
+								data-bind="invModel" /> Fixed</label>
+					</div>
+				</fieldset>
+
+				<label class="fieldset-label">Annual rate (as percent — 5 = 5%)</label>
+				<input type="number" class="input" data-bind="invRate" min="0" step="any"
+					placeholder="5" />
+
+				<p class="text-error text-sm" data-text="$formError"></p>
+			</div>
+			<div class="modal-action">
+				<button class="btn" data-on:click="window.closeAdd()">Cancel</button>
+				<button class="btn btn-primary" data-on:click="window.saveInvestment()">Save</button>
+			</div>
+		</div>
+		<form method="dialog" class="modal-backdrop"><button>close</button></form>
+	</dialog>
+
+	<!-- ============ Add / Edit cash modal ============ -->
+	<dialog id="cash-modal" class="modal">
+		<div class="modal-box">
+			<h3 class="font-bold text-lg" data-text="$cEditingId ? 'Edit cash' : 'Add cash'">Add cash</h3>
+			<div class="mt-4 flex flex-col gap-3">
+				<label class="fieldset-label">Name</label>
+				<input class="input" data-bind="cName" placeholder="Checking" />
+
+				<label class="fieldset-label">Amount</label>
+				<input type="number" class="input" data-bind="cAmount" min="0" step="any"
+					placeholder="5000" />
+
+				<p class="text-error text-sm" data-text="$cError"></p>
+			</div>
+			<div class="modal-action">
+				<button class="btn" data-on:click="window.closeCash()">Cancel</button>
+				<button class="btn btn-primary" data-on:click="window.saveCash()">Save</button>
+			</div>
+		</div>
+		<form method="dialog" class="modal-backdrop"><button>close</button></form>
+	</dialog>
+
+	<!-- ============ Settings modal ============ -->
+	<dialog id="settings-modal" class="modal">
+		<div class="modal-box">
+			<h3 class="font-bold text-lg">Settings</h3>
+			<div class="mt-4 flex flex-col gap-3">
+				<label class="fieldset-label">Name</label>
+				<input class="input" data-bind="sName" placeholder="User" />
+
+				<label class="fieldset-label">Currency</label>
+				<select class="select w-full" data-bind="sCurrency">
+					<option value="CHF">CHF — Swiss franc</option>
+					<option value="EUR">EUR — Euro</option>
+					<option value="USD">USD — US dollar</option>
+					<option value="GBP">GBP — British pound</option>
+					<option value="JPY">JPY — Japanese yen</option>
+					<option value="SEK">SEK — Swedish krona</option>
+					<option value="NOK">NOK — Norwegian krone</option>
+					<option value="DKK">DKK — Danish krone</option>
+					<option value="PLN">PLN — Polish zloty</option>
+					<option value="CZK">CZK — Czech koruna</option>
+					<option value="HUF">HUF — Hungarian forint</option>
+					<option value="AUD">AUD — Australian dollar</option>
+					<option value="CAD">CAD — Canadian dollar</option>
+					<option value="MXN">MXN — Mexican peso</option>
+					<option value="SGD">SGD — Singapore dollar</option>
+				</select>
+
+				<fieldset class="fieldset">
+					<legend class="fieldset-legend">Temperature</legend>
+					<div class="flex gap-4">
+						<label class="flex items-center gap-2"><input type="radio" name="s-temp"
+								class="radio radio-sm" value="C"
+								data-bind="sTempUnit" /> Celsius</label>
+						<label class="flex items-center gap-2"><input type="radio" name="s-temp"
+								class="radio radio-sm" value="F"
+								data-bind="sTempUnit" /> Fahrenheit</label>
+					</div>
+				</fieldset>
+
+				<fieldset class="fieldset">
+					<legend class="fieldset-legend">Weather location</legend>
+					<div class="flex flex-col gap-2">
+						<label class="flex items-center gap-2"><input type="radio" name="s-loc"
+								class="radio radio-sm" value="off"
+								data-bind="sLocMode" /> Off</label>
+						<label class="flex items-center gap-2"><input type="radio" name="s-loc"
+								class="radio radio-sm" value="geolocate"
+								data-bind="sLocMode" /> Use my location</label>
+						<label class="flex items-center gap-2"><input type="radio" name="s-loc"
+								class="radio radio-sm" value="manual"
+								data-bind="sLocMode" /> Manual lat / lon</label>
+						<div class="grid grid-cols-2 gap-2" data-show="$sLocMode !== 'off'">
+							<input type="number" class="input input-sm" data-bind="sLat"
+								placeholder="lat 47.3769" step="any" />
+							<input type="number" class="input input-sm" data-bind="sLon"
+								placeholder="lon 8.5417" step="any" />
+						</div>
+						<button class="btn btn-xs btn-outline w-fit"
+							data-on:click="window.geolocate()">Detect my location</button>
+					</div>
+				</fieldset>
+
+				<p class="text-error text-sm" data-text="$sError"></p>
+			</div>
+			<div class="modal-action">
+				<button class="btn" data-on:click="window.closeSettings()">Cancel</button>
+				<button class="btn btn-primary" data-on:click="window.saveSettings()">Save</button>
+			</div>
+		</div>
+		<form method="dialog" class="modal-backdrop"><button>close</button></form>
+	</dialog>
+
+	<!-- ============ Onboarding modal (new database) ============ -->
+	<dialog id="onboarding-modal" class="modal">
+		<div class="modal-box">
+			<h3 class="font-bold text-lg">Welcome aboard</h3>
+			<p class="text-sm opacity-70 mt-1">A few basics to get started.</p>
+			<div class="mt-4 flex flex-col gap-3">
+				<label class="fieldset-label">Name</label>
+				<input class="input" data-bind="oName" placeholder="Alm" />
+
+				<label class="fieldset-label">Expected yearly expenses</label>
+				<input type="number" class="input" data-bind="oExpenses" min="0" step="any"
+					placeholder="42000" />
+
+				<label class="fieldset-label">Currency</label>
+				<select class="select w-full" data-bind="oCurrency">
+					<option value="CHF">CHF — Swiss franc</option>
+					<option value="EUR">EUR — Euro</option>
+					<option value="USD">USD — US dollar</option>
+					<option value="GBP">GBP — British pound</option>
+					<option value="JPY">JPY — Japanese yen</option>
+					<option value="SEK">SEK — Swedish krona</option>
+					<option value="NOK">NOK — Norwegian krone</option>
+					<option value="DKK">DKK — Danish krone</option>
+					<option value="PLN">PLN — Polish zloty</option>
+					<option value="CZK">CZK — Czech koruna</option>
+					<option value="HUF">HUF — Hungarian forint</option>
+					<option value="AUD">AUD — Australian dollar</option>
+					<option value="CAD">CAD — Canadian dollar</option>
+					<option value="MXN">MXN — Mexican peso</option>
+					<option value="SGD">SGD — Singapore dollar</option>
+				</select>
+
+				<fieldset class="fieldset">
+					<legend class="fieldset-legend">Weather location</legend>
+					<div class="flex flex-col gap-2">
+						<label class="flex items-center gap-2"><input type="radio" name="o-loc"
+								class="radio radio-sm" value="off"
+								data-bind="oLocMode" /> Off</label>
+						<label class="flex items-center gap-2"><input type="radio" name="o-loc"
+								class="radio radio-sm" value="geolocate"
+								data-bind="oLocMode" /> Use my location</label>
+						<label class="flex items-center gap-2"><input type="radio" name="o-loc"
+								class="radio radio-sm" value="manual"
+								data-bind="oLocMode" /> Manual lat / lon</label>
+						<div class="grid grid-cols-2 gap-2" data-show="$oLocMode !== 'off'">
+							<input type="number" class="input input-sm" data-bind="oLat"
+								placeholder="lat 47.3769" step="any" />
+							<input type="number" class="input input-sm" data-bind="oLon"
+								placeholder="lon 8.5417" step="any" />
+						</div>
+						<button class="btn btn-xs btn-outline w-fit"
+							data-on:click="window.geolocateOnboarding()">Detect my
+							location</button>
+					</div>
+				</fieldset>
+
+				<p class="text-error text-sm" data-text="$oError"></p>
+			</div>
+			<div class="modal-action">
+				<button class="btn btn-primary" data-on:click="window.saveOnboarding()">Start</button>
+			</div>
+		</div>
+		<form method="dialog" class="modal-backdrop"><button>close</button></form>
+	</dialog>
+
+	<input type="file" id="file-input" accept=".db,application/octet-stream" class="hidden" />
+
+	<script type="module">
+		import {mergePatch, getPath} from 'https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.2/bundles/datastar.js';
+
+		/* ================================================================
+		   Synchronous helpers — defined before any await so DataStar
+		   expressions that reference window.* are always safe.
+		   ================================================================ */
+
+		window.WMO = {
+			0: ['☀️', 'Clear'], 1: ['🌤️', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Overcast'],
+			45: ['🌫️', 'Fog'], 48: ['🌫️', 'Fog'],
+			51: ['🌦️', 'Light drizzle'], 53: ['🌦️', 'Drizzle'], 55: ['🌧️', 'Dense drizzle'], 56: ['🌧️', 'Freezing drizzle'], 57: ['🌧️', 'Freezing drizzle'],
+			61: ['🌧️', 'Light rain'], 63: ['🌧️', 'Rain'], 65: ['🌧️', 'Heavy rain'], 66: ['🌧️', 'Freezing rain'], 67: ['🌧️', 'Freezing rain'],
+			71: ['🌨️', 'Light snow'], 73: ['🌨️', 'Snow'], 75: ['❄️', 'Heavy snow'], 77: ['❄️', 'Snow grains'],
+			80: ['🌦️', 'Light showers'], 81: ['🌧️', 'Showers'], 82: ['🌧️', 'Violent showers'],
+			85: ['🌨️', 'Snow showers'], 86: ['🌨️', 'Heavy snow showers'],
+			95: ['⛈️', 'Thunderstorm'], 96: ['⛈️', 'Thunderstorm with hail'], 99: ['⛈️', 'Thunderstorm with hail']
+		};
+
+		const MS_DAY = 86_400_000;
+		const DAYS_YEAR = 365.25;
+		const MONTH_DAYS = DAYS_YEAR / 12;
+		const IDB_NAME = 'finance-db';
+		const IDB_STORE = 'main';
+		const SCHEMA = `
+			CREATE TABLE IF NOT EXISTS investments (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				name TEXT NOT NULL,
+				access TEXT NOT NULL CHECK (access IN ('withdrawable', 'locked', 'principal-locked')),
+				model TEXT NOT NULL CHECK (model IN ('compound', 'fixed')),
+				rate REAL NOT NULL CHECK (rate >= 0),
+				initial_amount REAL NOT NULL CHECK (initial_amount > 0),
+				start_date TEXT NOT NULL,
+				end_date TEXT,
+				created_at TEXT NOT NULL DEFAULT (datetime('now'))
+			);
+			CREATE TABLE IF NOT EXISTS cash_stores (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				name TEXT NOT NULL,
+				amount REAL NOT NULL CHECK (amount >= 0),
+				created_at TEXT NOT NULL DEFAULT (datetime('now'))
+			);
+			CREATE TABLE IF NOT EXISTS settings (
+				key TEXT PRIMARY KEY,
+				value TEXT NOT NULL
+			);
+		`;
+
+		const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+		const pad2 = n => String(n).padStart(2, '0');
+		const todayISO = () => {const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());};
+		const isSqlite = bytes => new TextDecoder().decode(bytes.slice(0, 16)) === 'SQLite format 3\u0000';
+		const hasFSA = () => typeof window.showOpenFilePicker === 'function';
+
+		function defaultCurrency() {
+			try {
+				const region = new Intl.Locale(navigator.language).region;
+				const map = {CH: 'CHF', US: 'USD', GB: 'GBP', DE: 'EUR', AT: 'EUR', BE: 'EUR', ES: 'EUR', FI: 'EUR', FR: 'EUR', IE: 'EUR', IT: 'EUR', NL: 'EUR', PT: 'EUR', JP: 'JPY', SE: 'SEK', NO: 'NOK', DK: 'DKK', PL: 'PLN', CZ: 'CZK', HU: 'HUF', AU: 'AUD', CA: 'CAD'};
+				if (region && map[region]) return map[region];
+			} catch (e) { /* fall through */}
+			return 'CHF';
+		}
+		const defaultTempUnit = () => {try {return new Intl.Locale(navigator.language).region === 'US' ? 'F' : 'C';} catch (e) {return 'C';} };
+
+		let moneyCache = new Map();
+		window.fmtMoney = (n, currency) => {
+			if (n === null || n === undefined) return '—';
+			const key = currency || 'CHF';
+			let f = moneyCache.get(key);
+			if (!f) {f = new Intl.NumberFormat(undefined, {style: 'currency', currency: key, maximumFractionDigits: 2}); moneyCache.set(key, f);}
+			return f.format(n);
+		};
+		window.fmtRate = r => {const p = Math.round(r * 1000) / 10; return (Number.isInteger(p) ? p.toString() : p.toFixed(1)) + '%';};
+
+		/* ================================================================
+		   State
+		   ================================================================ */
+
+		let db = null;
+		let fileHandle = null;
+		let fileName = '';
+		let mode = 'none';       // 'file' | 'idb' | 'none'
+		let banner = 'nopersist';
+		let weatherTimer = null;
+
+		/* ================================================================
+		   IndexedDB helpers (mirror + persisted file handle)
+		   ================================================================ */
+
+		function idbOpen() {
+			return new Promise((resolve, reject) => {
+				const rq = indexedDB.open(IDB_NAME, 1);
+				rq.onupgradeneeded = () => rq.result.createObjectStore(IDB_STORE);
+				rq.onsuccess = () => resolve(rq.result);
+				rq.onerror = () => reject(rq.error);
+			});
+		}
+		async function idbGet(key) {
+			const dbc = await idbOpen();
+			return new Promise((resolve, reject) => {
+				const rq = dbc.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+				rq.onsuccess = () => resolve(rq.result);
+				rq.onerror = () => reject(rq.error);
+			});
+		}
+		async function idbPut(key, val) {
+			const dbc = await idbOpen();
+			return new Promise((resolve, reject) => {
+				const rq = dbc.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).put(val, key);
+				rq.onsuccess = () => resolve();
+				rq.onerror = () => reject(rq.error);
+			});
+		}
+
+		/* ================================================================
+		   sql.js
+		   ================================================================ */
+
+		const SQL = await initSqlJs({locateFile: f => 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.14.2/' + f});
+
+		function ensureSchema() {db.run(SCHEMA);}
+
+		function getSetting(key, fallback = null) {
+			const stmt = db.prepare('SELECT value FROM settings WHERE key = ?');
+			stmt.bind([key]);
+			let val = fallback;
+			if (stmt.step()) val = stmt.get()[0];
+			stmt.free();
+			return val;
+		}
+		function setSetting(key, value) {
+			db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, String(value)]);
+		}
+		function delSetting(key) {db.run('DELETE FROM settings WHERE key = ?', [key]);}
+
+		function loadInvestments() {
+			const res = db.exec('SELECT id, name, access, model, rate, initial_amount, start_date, end_date FROM investments ORDER BY id');
+			if (!res.length) return [];
+			const cols = res[0].columns;
+			return res[0].values.map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]])));
+		}
+
+		function loadCashStores() {
+			const res = db.exec('SELECT id, name, amount FROM cash_stores ORDER BY id');
+			if (!res.length) return [];
+			const cols = res[0].columns;
+			return res[0].values.map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]])));
+		}
+
+		/* ================================================================
+		   Model math
+		   ================================================================ */
+
+		const parseISO = s => new Date(s + 'T00:00:00').getTime();
+		const yearsBetween = (startISO, atMs) => (atMs - parseISO(startISO)) / MS_DAY / DAYS_YEAR;
+		const maturedAt = (inv, atMs) => (inv.access === 'locked' || inv.access === 'principal-locked') && !!inv.end_date && atMs > parseISO(inv.end_date);
+
+		function valueAt(inv, atMs) {
+			if (inv.access === 'principal-locked') return inv.initial_amount;   // interest paid out; principal stays flat
+			const end = inv.access === 'locked' && inv.end_date ? parseISO(inv.end_date) : null;
+			const t = end !== null && atMs > end ? end : atMs;   // matured: frozen at term end
+			const y = yearsBetween(inv.start_date, t);
+			return inv.model === 'compound'
+				? inv.initial_amount * Math.pow(1 + inv.rate, y)
+				: inv.initial_amount * (1 + inv.rate * y);
+		}
+
+		function incomeAt(inv, atMs) {
+			if (maturedAt(inv, atMs)) return 0;                   // matured: contributes nothing
+			if (inv.access === 'principal-locked') return inv.initial_amount * inv.rate;   // paid out as earned, constant
+			const y = yearsBetween(inv.start_date, atMs);
+			return inv.model === 'compound'
+				? inv.initial_amount * Math.pow(1 + inv.rate, y) * inv.rate
+				: inv.initial_amount * inv.rate;                  // fixed: income on principal only
+		}
+
+		const incomeTotal = (investments, atMs) => investments.reduce((s, inv) => s + incomeAt(inv, atMs), 0);
+
+		// d(coverage days)/d(month), inflation-adjusted. Coverage =
+		// income/expenses × 365; expenses grow at the inflation rate, so
+		// coverage advances only at the real rate (nominal income growth minus
+		// expense inflation). Compound income grows, fixed and matured do not.
+		function speedDPerMonth(investments, expenses, inflation, atMs) {
+			if (expenses <= 0) return 0;
+			const inflationPerDay = Math.log(1 + inflation) / DAYS_YEAR;
+			let dIncomePerDay = 0;
+			for (const inv of investments) {
+				if (maturedAt(inv, atMs) || inv.access === 'principal-locked' || inv.model === 'fixed' || inv.rate <= 0) continue;
+				const y = yearsBetween(inv.start_date, atMs);
+				dIncomePerDay += inv.initial_amount * inv.rate * Math.pow(1 + inv.rate, y) * Math.log(1 + inv.rate) / DAYS_YEAR;
+			}
+			const totalIncome = incomeTotal(investments, atMs);
+			return (dIncomePerDay - totalIncome * inflationPerDay) * (365 / expenses) * MONTH_DAYS;
+		}
+
+		// Earliest crossing of income >= inflating expenses (coverage >= 365).
+		// Returns months from now, 0 = already independent, -1 = never.
+		// Expenses grow at the inflation rate, so the net curve
+		// (income − inflating expenses) can dip before rising; a step scan
+		// with local bisection finds the first crossing regardless.
+		function monthsToFI(investments, expenses, inflation, atMs) {
+			if (expenses <= 0) return -1;
+			if (incomeTotal(investments, atMs) >= expenses) return 0;
+			const net = t => incomeTotal(investments, t) - expenses * Math.pow(1 + inflation, (t - atMs) / MS_DAY / DAYS_YEAR);
+			const stepDays = 60;
+			let horizonDays = 200 * DAYS_YEAR;
+			let guard = 0;
+			while (guard++ < 60) {
+				const steps = Math.ceil(horizonDays / stepDays);
+				let prevT = atMs;
+				for (let i = 1; i <= steps; i++) {
+					const t = atMs + i * stepDays * MS_DAY;
+					const v = net(t);
+					if (Number.isFinite(v) && v >= 0) {
+						let lo = prevT, hi = t;
+						for (let k = 0; k < 80; k++) {
+							const mid = (lo + hi) / 2;
+							const vm = net(mid);
+							if (Number.isFinite(vm) && vm >= 0) hi = mid; else lo = mid;
+						}
+						return (hi - atMs) / MS_DAY / MONTH_DAYS;
+					}
+					prevT = t;
+				}
+				// Not reached within the horizon. Only a withdrawable compound
+				// growing faster than inflation can ever cross.
+				const grows = investments.some(inv => inv.access === 'withdrawable' && inv.model === 'compound' && inv.rate > inflation);
+				if (!grows) return -1;
+				horizonDays *= 2;
+			}
+			return -1;
+		}
+
+		// Months until cash stores are exhausted, or -1 when the balance never
+		// hits zero (or there is nothing to burn). The caller gates display on
+		// negative independence speed. Drain per year: yearly expenses growing
+		// at the inflation rate minus interest income (matured investments
+		// contribute nothing). Cash depletes once the cumulative drain passes
+		// the cash total; a step scan with local bisection finds the first
+		// crossing, however far out.
+		function runwayMonths(investments, expenses, inflation, cashTotal, atMs) {
+			if (expenses <= 0 || cashTotal <= 0) return -1;
+			// Never depletes: income already covers expenses and some
+			// withdrawable compound grows at least at inflation forever.
+			if (incomeTotal(investments, atMs) >= expenses &&
+				investments.some(inv => inv.access === 'withdrawable' && inv.model === 'compound' && !maturedAt(inv, atMs) && inv.rate >= inflation)) return -1;
+			// Cumulative income earned from now to t (ms), analytic per
+			// investment: compound P·r·(1+r)^y0·((1+r)^s−1)/ln(1+r), fixed and
+			// principal-locked P·r·s; capped at maturity for locked types.
+			const cumIncome = t => {
+				let total = 0;
+				const s = (t - atMs) / MS_DAY / DAYS_YEAR;
+				for (const inv of investments) {
+					if (maturedAt(inv, atMs) || inv.rate <= 0) continue;
+					const endMs = (inv.access === 'locked' || inv.access === 'principal-locked') && inv.end_date ? parseISO(inv.end_date) : null;
+					const sCap = endMs !== null ? Math.min(s, (endMs - atMs) / MS_DAY / DAYS_YEAR) : s;
+					if (sCap <= 0) continue;
+					if (inv.access === 'principal-locked' || inv.model === 'fixed') {
+						total += inv.initial_amount * inv.rate * sCap;
+					} else {
+						const y0 = yearsBetween(inv.start_date, atMs);
+						total += inv.initial_amount * inv.rate * Math.pow(1 + inv.rate, y0) * (Math.pow(1 + inv.rate, sCap) - 1) / Math.log(1 + inv.rate);
+					}
+				}
+				return total;
+			};
+			// Cumulative expenses from now to t: E·((1+i)^s−1)/ln(1+i).
+			const cumExp = t => {
+				const s = (t - atMs) / MS_DAY / DAYS_YEAR;
+				if (inflation <= 0) return expenses * s;
+				return expenses * (Math.pow(1 + inflation, s) - 1) / Math.log(1 + inflation);
+			};
+			const cash = t => cashTotal - cumExp(t) + cumIncome(t);
+			const stepDays = 30;
+			// Beyond ~10k years the projection is meaningless and (1+r)^years
+			// overflows double precision; treat no-crossing as never.
+			const maxHorizonDays = 10000 * DAYS_YEAR;
+			let horizonDays = 200 * DAYS_YEAR;
+			while (horizonDays <= maxHorizonDays) {
+				const steps = Math.ceil(horizonDays / stepDays);
+				let prevT = atMs;
+				for (let i = 1; i <= steps; i++) {
+					const t = atMs + i * stepDays * MS_DAY;
+					const c = cash(t);
+					if (Number.isFinite(c) && c <= 0) {
+						let lo = prevT, hi = t;
+						for (let k = 0; k < 80; k++) {
+							const mid = (lo + hi) / 2;
+							const cm = cash(mid);
+							if (Number.isFinite(cm) && cm <= 0) hi = mid; else lo = mid;
+						}
+						return (hi - atMs) / MS_DAY / MONTH_DAYS;
+					}
+					prevT = t;
+				}
+				horizonDays *= 2;
+			}
+			return -1;
+		}
+
+		/* ================================================================
+		   Persistence — File System Access (in-place overwrite) + IDB mirror
+		   ================================================================ */
+
+		async function persist() {
+			if (!db) return;
+			const bytes = db.export();
+			if (mode === 'file' && fileHandle) {
+				try {
+					const w = await fileHandle.createWritable();
+					await w.write(bytes);
+					await w.close();
+				} catch (e) {
+					mode = 'idb'; banner = 'idb';
+					mergePatch({mode, banner, fileLabel: fileLabelFor()});
+				}
+			}
+			try {await idbPut('snapshot', bytes);} catch (e) { /* IDB unavailable */}
+		}
+
+		async function adoptFileHandle(h) {
+			const f = await h.getFile();
+			const bytes = new Uint8Array(await f.arrayBuffer());
+			if (!isSqlite(bytes)) throw new Error('Not a SQLite database');
+			const d = new SQL.Database(bytes);
+			d.exec('SELECT count(*) FROM sqlite_master');       // throws on corrupt file
+			db = d; ensureSchema();
+			fileHandle = h; fileName = f.name;
+			mode = 'file'; banner = 'none';
+			try {await idbPut('handle', h); await idbPut('fileName', f.name);} catch (e) { /* handle persistence is best-effort */}
+			await persist();
+			mergePatch({view: 'dashboard', mode, banner, fileLabel: fileLabelFor(), welcomeError: ''});
+			refresh(); scheduleWeather();
+		}
+
+		function exportDb() {
+			if (!db) return;
+			const blob = new Blob([db.export()], {type: 'application/octet-stream'});
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(blob);
+			a.download = fileName || 'finance.db';
+			a.style.display = 'none';
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+			setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+		}
+
+		async function reconnect() {
+			if (!fileHandle) {window.openExisting(); return;}
+			try {
+				const perm = await fileHandle.requestPermission({mode: 'readwrite'});
+				if (perm === 'granted') {
+					mode = 'file'; banner = 'none';
+					await persist();                            // writes current DB over the file
+					mergePatch({mode, banner, fileLabel: fileLabelFor()});
+				} else {
+					banner = 'idb'; mergePatch({banner});
+				}
+			} catch (e) {
+				banner = 'idb'; mergePatch({banner});
+			}
+		}
+
+		/* ================================================================
+		   Display
+		   ================================================================ */
+
+		function rowFor(inv, now, currency) {
+			const matured = maturedAt(inv, now);
+			const income = matured ? null : incomeAt(inv, now);
+			return {
+				id: inv.id,
+				name: inv.name,
+				accessLabel: inv.access === 'locked' ? 'Locked' : inv.access === 'principal-locked' ? 'P-locked' : 'Withdrawable',
+				modelLabel: inv.access === 'principal-locked' ? '—' : inv.model === 'compound' ? 'C' : 'F',
+				rateLabel: window.fmtRate(inv.rate),
+				start: inv.start_date,
+				end: inv.end_date || '—',
+				valueLabel: window.fmtMoney(valueAt(inv, now), currency),
+				incomeLabel: income === null ? '—' : window.fmtMoney(income, currency),
+				status: matured ? 'matured' : 'active',
+				statusLabel: matured ? 'Matured' : 'Active'
+			};
+		}
+
+		function renderTable(rows) {
+			const tb = document.getElementById('inv-tbody');
+			if (!rows.length) {
+				tb.innerHTML = '<tr><td colspan="10" class="text-center py-6 opacity-60">No investments yet — add your first one.</td></tr>';
+				return;
+			}
+			tb.innerHTML = rows.map(r => `
+				<tr>
+					<td class="font-medium">${esc(r.name)}</td>
+					<td>${esc(r.accessLabel)}</td>
+					<td>${esc(r.modelLabel)}</td>
+					<td>${esc(r.rateLabel)}</td>
+					<td>${esc(r.start)}</td>
+					<td>${esc(r.end)}</td>
+					<td class="text-right tabular-nums">${esc(r.valueLabel)}</td>
+					<td class="text-right tabular-nums">${esc(r.incomeLabel)}</td>
+					<td><span class="badge badge-sm ${r.status === 'matured' ? 'badge-neutral' : 'badge-success'}">${esc(r.statusLabel)}</span></td>
+					<td class="text-right whitespace-nowrap">
+						<button class="btn btn-ghost btn-xs" data-action="edit" data-id="${r.id}" title="Edit">Edit</button>
+						<button class="btn btn-ghost btn-xs text-error" data-action="delete" data-id="${r.id}" title="Delete">Del</button>
+					</td>
+				</tr>`).join('');
+		}
+
+		function renderCashTable(rows) {
+			const tb = document.getElementById('cash-tbody');
+			if (!rows.length) {
+				tb.innerHTML = '<tr><td colspan="3" class="text-center py-6 opacity-60">No cash stores yet — add the cash you hold.</td></tr>';
+				return;
+			}
+			tb.innerHTML = rows.map(r => `
+				<tr>
+					<td class="font-medium">${esc(r.name)}</td>
+					<td class="text-right tabular-nums">${esc(r.amountLabel)}</td>
+					<td class="text-right whitespace-nowrap">
+						<button class="btn btn-ghost btn-xs" data-action="edit" data-id="${r.id}" title="Edit">Edit</button>
+						<button class="btn btn-ghost btn-xs text-error" data-action="delete" data-id="${r.id}" title="Delete">Del</button>
+					</td>
+				</tr>`).join('');
+		}
+
+		function fileLabelFor() {
+			if (mode === 'file') return 'File: ' + (fileName || '—') + ' · in sync';
+			if (mode === 'idb') return 'Browser copy · not written to file';
+			return 'Nothing saved';
+		}
+
+		function refresh() {
+			const investments = db ? loadInvestments() : [];
+			const name = db ? (getSetting('name', '') || '') : '';
+			const expenses = db ? (Number(getSetting('expenses', 0)) || 0) : 0;
+			const inflation = db ? (Number(getSetting('inflation', 0)) || 0) : 0;
+			const currency = db ? (getSetting('currency', '') || defaultCurrency()) : defaultCurrency();
+			const tempUnit = db ? (getSetting('temp_unit', '') || defaultTempUnit()) : defaultTempUnit();
+			const latS = db ? getSetting('lat', null) : null;
+			const lonS = db ? getSetting('lon', null) : null;
+			const lat = latS === null ? "" : Number(latS);
+			const lon = lonS === null ? "" : Number(lonS);
+			const now = Date.now();
+			const income = incomeTotal(investments, now);
+			const coveragePct = expenses > 0 ? Math.min(100, (income / expenses) * 100) : 100;
+			const coverageDays = expenses > 0 ? Math.min(365, (income / expenses) * 365) : 365;
+			const coveragePctR = Math.round(coveragePct * 100) / 100;
+			const coverageDaysR = Math.round(coverageDays * 100) / 100;
+			const speed = speedDPerMonth(investments, expenses, inflation, now);
+			const months = monthsToFI(investments, expenses, inflation, now);
+			const cashStores = db ? loadCashStores() : [];
+			const cashTotal = cashStores.reduce((s, c) => s + c.amount, 0);
+			const netWorth = investments.reduce((s, inv) => s + valueAt(inv, now), 0) + cashTotal;
+			// Runway is gated on negative independence speed; with no cash and
+			// an actual burn (income < expenses) the runway is already zero.
+			const burning = income < expenses;
+			const runway = speed < 0 ? (cashTotal <= 0 ? (burning ? 0 : -1) : runwayMonths(investments, expenses, inflation, cashTotal, now)) : -1;
+			const runwayMonthsR = runway < 0 ? -1 : Math.round(runway);
+			mergePatch({
+				name, expenses, inflation, currency, tempUnit, lat, lon,
+				count: investments.length,
+				coveragePct: coveragePctR, coverageDays: coverageDaysR, incomeTotal: income, speed, monthsToFI: months,
+				cashTotal, runwayMonths: runwayMonthsR, netWorth,
+				mode, banner, fileLabel: fileLabelFor(), now
+			});
+			renderTable(investments.map(inv => rowFor(inv, now, currency)));
+			renderCashTable(cashStores.map(c => ({id: c.id, name: c.name, amountLabel: window.fmtMoney(c.amount, currency)})));
+		}
+
+		/* ================================================================
+		   Weather + clock
+		   ================================================================ */
+
+		function startClock() {setInterval(() => mergePatch({now: Date.now()}), 60 * 1000);}
+
+		async function fetchWeather() {
+			const lat = getPath('lat'), lon = getPath('lon');
+			if (lat === null || lat === undefined || lat === "" || lon === null || lon === undefined || lon === "") return;
+			try {
+				const res = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon + '&current=temperature_2m,weather_code&timezone=auto');
+				const j = await res.json();
+				if (j && j.current) mergePatch({weather: {tempC: j.current.temperature_2m, code: j.current.weather_code, at: Date.now()}});
+			} catch (e) { /* offline — keep last weather */}
+		}
+
+		function scheduleWeather() {
+			const lat = getPath('lat');
+			if (lat === null || lat === undefined || lat === "") return;
+			fetchWeather();
+			clearInterval(weatherTimer);
+			weatherTimer = setInterval(fetchWeather, 30 * 60 * 1000);
+		}
+
+		/* ================================================================
+		   Flows — event handlers (window.*, invoked from data-on-*)
+		   ================================================================ */
+
+		window.openExisting = async () => {
+			if (!hasFSA()) {document.getElementById('file-input').click(); return;}
+			try {
+				const [h] = await window.showOpenFilePicker({
+					types: [{description: 'SQLite database', accept: {'application/octet-stream': ['.db']}}],
+					multiple: false
+				});
+				await adoptFileHandle(h);
+			} catch (e) {
+				if (e && e.name === 'AbortError') return;      // user cancelled
+				mergePatch({welcomeError: 'Could not open that file: ' + (e && e.message ? e.message : 'not a valid database')});
+			}
+		};
+
+		window.createNew = async () => {
+			const d = new SQL.Database();
+			d.run(SCHEMA);
+			const bytes = d.export();
+			let h = null;
+			if (hasFSA()) {
+				try {
+					h = await window.showSaveFilePicker({
+						suggestedName: 'finance.db',
+						types: [{description: 'SQLite database', accept: {'application/octet-stream': ['.db']}}]
+					});
+					const w = await h.createWritable();
+					await w.write(bytes);
+					await w.close();
+				} catch (e) {
+					if (e && e.name === 'AbortError') return;
+					h = null;                                    // degrade to browser copy
+				}
+			}
+			db = new SQL.Database(bytes); ensureSchema();
+			if (h) {
+				fileHandle = h; fileName = h.name;
+				mode = 'file'; banner = 'none';
+				try {await idbPut('handle', h); await idbPut('fileName', h.name);} catch (e) { /* handle persistence is best-effort */}
+			} else {
+				fileHandle = null; fileName = '';
+				mode = 'idb'; banner = 'idb';
+			}
+			await idbPut('snapshot', bytes);
+			mergePatch({view: 'dashboard', mode, banner, fileLabel: fileLabelFor(), welcomeError: ''});
+			refresh(); scheduleWeather();
+			openOnboarding();
+		};
+
+		window.dismissWelcome = () => {
+			mergePatch({view: 'dashboard', mode: 'none', banner: 'nopersist', fileLabel: fileLabelFor()});
+			refresh();
+		};
+
+		window.importDb = () => {
+			if (hasFSA()) {window.openExisting(); return;}
+			document.getElementById('file-input').click();
+		};
+
+		window.reconnect = () => {reconnect();};
+
+		window.exportDb = () => {exportDb();};
+
+		window.openAdd = () => {
+			mergePatch({editingId: '', invName: '', invAmount: '', invStart: todayISO(), invEnd: '', invAccess: 'withdrawable', invModel: 'compound', invRate: '', formError: ''});
+			document.getElementById('add-modal').showModal();
+		};
+
+		window.editInvestment = id => {
+			if (!db) return;
+			const inv = loadInvestments().find(i => i.id === id);
+			if (!inv) return;
+			mergePatch({editingId: id, invName: inv.name, invAmount: inv.initial_amount, invStart: inv.start_date, invEnd: inv.end_date || '', invAccess: inv.access, invModel: inv.model, invRate: Math.round(inv.rate * 1000) / 10, formError: ''});
+			document.getElementById('add-modal').showModal();
+		};
+
+		window.closeAdd = () => {document.getElementById('add-modal').close();};
+
+		window.saveInvestment = () => {
+			if (!db) return;
+			const id = getPath('editingId');
+			const name = String(getPath('invName') || '').trim();
+			const amount = Number(getPath('invAmount'));
+			const start = getPath('invStart');
+			const end = getPath('invEnd') || null;
+			const access = getPath('invAccess');
+			const model = access === 'principal-locked' ? 'fixed' : getPath('invModel');   // paid-out interest is constant
+			const rate = Number(getPath('invRate')) / 100;      // percent → fraction for storage
+			let err = '';
+			if (!name) err = 'Name is required.';
+			else if (!isFinite(amount) || amount <= 0) err = 'Enter a principal amount greater than 0.';
+			else if (!isFinite(rate) || rate < 0) err = 'Enter a rate of 0 or more, as a percent (5 = 5%).';
+			else if (!start) err = 'Start date is required.';
+			else if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) err = 'Invalid start date.';
+			else if (access === 'locked' || access === 'principal-locked') {
+				if (!end) err = 'Locked investments need an end date.';
+				else if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) err = 'Invalid end date.';
+				else if (end <= start) err = 'End date must be after the start date.';
+			}
+			if (err) {mergePatch({formError: err}); return;}
+			if (!id) {
+				db.run('INSERT INTO investments (name, access, model, rate, initial_amount, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)',
+					[name, access, model, rate, amount, start, end]);
+			} else {
+				db.run('UPDATE investments SET name = ?, access = ?, model = ?, rate = ?, initial_amount = ?, start_date = ?, end_date = ? WHERE id = ?',
+					[name, access, model, rate, amount, start, end, id]);
+			}
+			persist();
+			document.getElementById('add-modal').close();
+			refresh();
+		};
+
+		window.deleteInvestment = id => {
+			if (!db || !confirm('Delete this investment?')) return;
+			db.run('DELETE FROM investments WHERE id = ?', [id]);
+			persist();
+			refresh();
+		};
+
+		window.openCash = () => {
+			mergePatch({cEditingId: '', cName: '', cAmount: '', cError: ''});
+			document.getElementById('cash-modal').showModal();
+		};
+
+		window.editCash = id => {
+			if (!db) return;
+			const store = loadCashStores().find(c => c.id === id);
+			if (!store) return;
+			mergePatch({cEditingId: id, cName: store.name, cAmount: store.amount, cError: ''});
+			document.getElementById('cash-modal').showModal();
+		};
+
+		window.closeCash = () => {document.getElementById('cash-modal').close();};
+
+		window.saveCash = () => {
+			if (!db) return;
+			const id = getPath('cEditingId');
+			const name = String(getPath('cName') || '').trim();
+			const amount = Number(getPath('cAmount'));
+			let err = '';
+			if (!name) err = 'Name is required.';
+			else if (!isFinite(amount) || amount < 0) err = 'Enter an amount of 0 or more.';
+			if (err) {mergePatch({cError: err}); return;}
+			if (!id) {
+				db.run('INSERT INTO cash_stores (name, amount) VALUES (?, ?)', [name, amount]);
+			} else {
+				db.run('UPDATE cash_stores SET name = ?, amount = ? WHERE id = ?', [name, amount, id]);
+			}
+			persist();
+			document.getElementById('cash-modal').close();
+			refresh();
+		};
+
+		window.deleteCash = id => {
+			if (!db || !confirm('Delete this cash store?')) return;
+			db.run('DELETE FROM cash_stores WHERE id = ?', [id]);
+			persist();
+			refresh();
+		};
+
+		window.saveExpenses = () => {
+			if (!db) return;
+			const v = Number(getPath('expenses'));
+			if (!isFinite(v) || v < 0) {mergePatch({expenses: 0}); return;}
+			setSetting('expenses', v);
+			persist();
+			refresh();
+		};
+
+		window.saveInflation = () => {
+			if (!db) return;
+			const v = Number(getPath('inflation'));
+			if (!isFinite(v) || v < 0) {mergePatch({inflation: 0}); return;}
+			setSetting('inflation', v);
+			persist();
+			refresh();
+		};
+
+		window.setTempUnit = u => {
+			if (!db) return;
+			setSetting('temp_unit', u);
+			persist();
+			mergePatch({tempUnit: u});
+		};
+
+		window.openSettings = () => {
+			if (!db) return;
+			const latRaw = getPath('lat'), lonRaw = getPath('lon');
+			const lat = (latRaw === null || latRaw === undefined || latRaw === "") ? null : Number(latRaw);
+			const lon = (lonRaw === null || lonRaw === undefined || lonRaw === "") ? null : Number(lonRaw);
+			const hasLoc = lat !== null && lon !== null;
+			const locMode = db ? (getSetting('loc_mode', hasLoc ? 'geolocate' : 'off') || 'off') : 'off';
+			mergePatch({
+				sName: getPath('name'),
+				sCurrency: getPath('currency'),
+				sTempUnit: getPath('tempUnit'),
+				sLocMode: locMode,
+				sLat: hasLoc ? lat : '',
+				sLon: hasLoc ? lon : '',
+				sError: ''
+			});
+			document.getElementById('settings-modal').showModal();
+		};
+
+		window.closeSettings = () => {document.getElementById('settings-modal').close();};
+
+		window.geolocate = () => {
+			if (!navigator.geolocation) {mergePatch({sError: 'Geolocation is not available in this browser — enter lat/lon manually.'}); return;}
+			navigator.geolocation.getCurrentPosition(
+				pos => mergePatch({sLocMode: 'geolocate', sLat: pos.coords.latitude, sLon: pos.coords.longitude, sError: ''}),
+				() => mergePatch({sError: 'Could not determine your location — enter lat/lon manually.'}),
+				{timeout: 10000}
+			);
+		};
+
+		window.geolocateOnboarding = () => {
+			if (!navigator.geolocation) {mergePatch({oError: 'Geolocation is not available in this browser — enter lat/lon manually.'}); return;}
+			navigator.geolocation.getCurrentPosition(
+				pos => mergePatch({oLocMode: 'geolocate', oLat: pos.coords.latitude, oLon: pos.coords.longitude, oError: ''}),
+				() => mergePatch({oError: 'Could not determine your location — enter lat/lon manually.'}),
+				{timeout: 10000}
+			);
+		};
+
+		function parseLocation(latRaw, lonRaw) {
+			const s1 = String(latRaw == null ? '' : latRaw).trim();
+			const s2 = String(lonRaw == null ? '' : lonRaw).trim();
+			if (!s1 || !s2) return {error: 'Enter both latitude and longitude, or turn the weather off.'};
+			const la = Number(s1), lo = Number(s2);
+			if (!isFinite(la) || !isFinite(lo) || la < -90 || la > 90 || lo < -180 || lo > 180)
+				return {error: 'Latitude must be between -90 and 90, longitude between -180 and 180.'};
+			return {lat: la, lon: lo};
+		}
+
+		function saveLocation(locMode, latRaw, lonRaw) {
+			if (locMode === 'off') {delSetting('lat'); delSetting('lon'); delSetting('loc_mode'); return {ok: true};}
+			const r = parseLocation(latRaw, lonRaw);
+			if (r.error) return r;
+			setSetting('lat', r.lat); setSetting('lon', r.lon); setSetting('loc_mode', locMode);
+			return {ok: true};
+		}
+
+		window.saveSettings = () => {
+			if (!db) return;
+			const name = String(getPath('sName') || '').trim();
+			const currency = getPath('sCurrency') || defaultCurrency();
+			const tempUnit = getPath('sTempUnit') || 'C';
+			const locMode = getPath('sLocMode') || 'off';
+			const r = saveLocation(locMode, getPath('sLat'), getPath('sLon'));
+			if (r.error) {mergePatch({sError: r.error}); return;}
+			setSetting('name', name);
+			setSetting('currency', currency);
+			setSetting('temp_unit', tempUnit);
+			persist();
+			document.getElementById('settings-modal').close();
+			refresh(); scheduleWeather();
+		};
+
+		window.saveOnboarding = () => {
+			if (!db) return;
+			const name = String(getPath('oName') || '').trim();
+			const expenses = Number(getPath('oExpenses'));
+			const currency = getPath('oCurrency') || defaultCurrency();
+			const locMode = getPath('oLocMode') || 'off';
+			if (!isFinite(expenses) || expenses < 0) {mergePatch({oError: 'Enter a valid yearly expenses amount.'}); return;}
+			const r = saveLocation(locMode, getPath('oLat'), getPath('oLon'));
+			if (r.error) {mergePatch({oError: r.error}); return;}
+			setSetting('name', name);
+			setSetting('expenses', expenses);
+			setSetting('currency', currency);
+			if (!getSetting('temp_unit', null)) setSetting('temp_unit', defaultTempUnit());
+			persist();
+			document.getElementById('onboarding-modal').close();
+			refresh(); scheduleWeather();
+		};
+
+		function openOnboarding() {
+			mergePatch({oName: '', oExpenses: '', oCurrency: defaultCurrency(), oLocMode: 'off', oLat: '', oLon: '', oError: ''});
+			document.getElementById('onboarding-modal').showModal();
+		}
+
+		/* ================================================================
+		   Table actions (event delegation)
+		   ================================================================ */
+
+		document.getElementById('inv-tbody').addEventListener('click', e => {
+			const btn = e.target.closest('button[data-action]');
+			if (!btn) return;
+			const id = Number(btn.dataset.id);
+			if (btn.dataset.action === 'edit') window.editInvestment(id);
+			else if (btn.dataset.action === 'delete') window.deleteInvestment(id);
+		});
+
+		document.getElementById('cash-tbody').addEventListener('click', e => {
+			const btn = e.target.closest('button[data-action]');
+			if (!btn) return;
+			const id = Number(btn.dataset.id);
+			if (btn.dataset.action === 'edit') window.editCash(id);
+			else if (btn.dataset.action === 'delete') window.deleteCash(id);
+		});
+
+		/* hidden file input — FSA-less open/import */
+		document.getElementById('file-input').addEventListener('change', async e => {
+			const f = e.target.files && e.target.files[0];
+			e.target.value = '';
+			if (!f) return;
+			try {
+				const bytes = new Uint8Array(await f.arrayBuffer());
+				if (!isSqlite(bytes)) throw new Error('Not a SQLite database');
+				const d = new SQL.Database(bytes);
+				d.exec('SELECT count(*) FROM sqlite_master');
+				db = d; ensureSchema();
+				fileHandle = null; fileName = f.name;
+				mode = 'idb'; banner = 'idb';
+				await idbPut('snapshot', bytes);
+				mergePatch({view: 'dashboard', mode, banner, fileLabel: fileLabelFor(), welcomeError: ''});
+				refresh(); scheduleWeather();
+			} catch (err) {
+				mergePatch({welcomeError: 'That file is not a valid database.'});
+			}
+		});
+
+		/* ================================================================
+		   Boot
+		   ================================================================ */
+
+		async function boot() {
+			startClock();
+			let snap = null, handle = null, hname = '';
+			try {
+				snap = await idbGet('snapshot');
+				handle = await idbGet('handle');
+				hname = (await idbGet('fileName')) || '';
+			} catch (e) { /* IDB unavailable — welcome flow */}
+			if (snap) {
+				try {
+					db = new SQL.Database(snap);
+					ensureSchema();
+				} catch (e) {db = null;}
+			}
+			if (db) {
+				fileHandle = handle; fileName = hname;
+				mode = 'idb'; banner = 'idb';
+				if (fileHandle) {
+					try {
+						const perm = await fileHandle.queryPermission({mode: 'readwrite'});
+						if (perm === 'granted') {mode = 'file'; banner = 'none';}
+						else if (perm === 'denied') {mode = 'idb'; banner = 'idb';}
+						else {mode = 'idb'; banner = 'reconnect';}
+					} catch (e) {mode = 'idb'; banner = 'reconnect';}
+				}
+				mergePatch({view: 'dashboard'});
+				refresh(); scheduleWeather();
+			} else if (handle) {
+				// Handle but no snapshot — read the file directly.
+				try {
+					const f = await handle.getFile();
+					const bytes = new Uint8Array(await f.arrayBuffer());
+					if (isSqlite(bytes)) {
+						db = new SQL.Database(bytes); ensureSchema();
+						fileHandle = handle; fileName = hname;
+						mode = 'file'; banner = 'none';
+						await idbPut('snapshot', db.export());
+						mergePatch({view: 'dashboard'});
+						refresh(); scheduleWeather();
+					} else {
+						mergePatch({welcomeError: 'The saved database file could not be read.'});
+					}
+				} catch (e) {
+					fileHandle = null; fileName = '';
+					mergePatch({mode: 'none', banner: 'nopersist'});
+				}
+			}
+			// else: first run — stay on the welcome screen.
+		}
+
+		try {
+			await boot();
+		} catch (e) {
+			mergePatch({welcomeError: 'Could not start: ' + (e && e.message ? e.message : e)});
+		}
+	</script>
+</body>
+
+</html>
